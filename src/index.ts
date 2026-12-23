@@ -53,6 +53,23 @@ async function maybeServeAsset(request: Request, env: Env): Promise<Response | n
   return addSearchIndexHeaders(request, response);
 }
 
+function requestNeedsDatabase(request: Request): boolean {
+  if (request.method === 'OPTIONS') return false;
+  if (request.method !== 'GET') return true;
+  const pathname = new URL(request.url).pathname;
+  return !(
+    pathname === '/api/config' ||
+    pathname === '/config' ||
+    pathname === '/api/version' ||
+    pathname === '/fill-assist/manifest.json' ||
+    /^\/fill-assist\/[^/]+$/i.test(pathname) ||
+    pathname === '/v1/assetlinks:check' ||
+    pathname === '/api/v1/assetlinks:check' ||
+    /^\/icons\/[^/]+\/icon\.png$/i.test(pathname) ||
+    pathname === '/.well-known/appspecific/com.chrome.devtools.json'
+  );
+}
+
 async function ensureDatabaseInitialized(env: Env): Promise<void> {
   if (dbInitialized) return;
 
@@ -90,22 +107,24 @@ export default {
       return applyCors(normalizedRequest, assetResponse, env);
     }
 
-    await ensureDatabaseInitialized(env);
-    if (dbInitError) {
-      // Log full error server-side, return generic message to client.
-      console.error('DB init error (not forwarded to client):', dbInitError);
-      const resp = jsonResponse(
-        {
-          error: 'Database not initialized',
-          error_description: 'Database initialization failed. Check server logs for details.',
-          ErrorModel: {
-            Message: 'Service temporarily unavailable',
-            Object: 'error',
+    if (requestNeedsDatabase(normalizedRequest)) {
+      await ensureDatabaseInitialized(env);
+      if (dbInitError) {
+        // Log full error server-side, return generic message to client.
+        console.error('DB init error (not forwarded to client):', dbInitError);
+        const resp = jsonResponse(
+          {
+            error: 'Database not initialized',
+            error_description: 'Database initialization failed. Check server logs for details.',
+            ErrorModel: {
+              Message: 'Service temporarily unavailable',
+              Object: 'error',
+            },
           },
-        },
-        500
-      );
-      return applyCors(normalizedRequest, resp, env);
+          500
+        );
+        return applyCors(normalizedRequest, resp, env);
+      }
     }
 
     const resp = await handleRequest(normalizedRequest, env);

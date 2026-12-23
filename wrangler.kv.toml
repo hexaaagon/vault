@@ -10,7 +10,25 @@ binding = "ASSETS"
 directory = "./dist"
 html_handling = "none"
 not_found_handling = "single-page-application"
-run_worker_first = true
+run_worker_first = [
+  "/api/*",
+  "/identity/*",
+  "/icons/*",
+  "/fill-assist/*",
+  "/notifications/*",
+  "/.well-known/*",
+  "/devices/*",
+  "/devices",
+  "/auth-requests/*",
+  "/auth-requests",
+  "/webauthn/*",
+  "/webauthn",
+  "/v1/assetlinks:check",
+  "/web-bootstrap",
+  "/config",
+  "/accounts/kdf",
+  "/settings/domains",
+]
 
 [triggers]
 crons = [ "*/5 * * * *" ]

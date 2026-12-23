@@ -1,6 +1,8 @@
 import type { ComponentChildren } from "preact";
+import { useEffect, useState } from "preact/hooks";
 import { APP_VERSION } from "@shared/app-version";
-import CRTWarp from "./design/background";
+
+type CRTBackgroundComponent = typeof import("./design/background").default;
 
 interface StandalonePageFrameProps {
   title: string;
@@ -10,6 +12,20 @@ interface StandalonePageFrameProps {
 }
 
 export default function StandalonePageFrame(props: StandalonePageFrameProps) {
+  const [CRTWarp, setCRTWarp] = useState<CRTBackgroundComponent | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void import("./design/background")
+      .then((module) => {
+        if (!cancelled) setCRTWarp(() => module.default);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <>
       <div
@@ -43,29 +59,31 @@ export default function StandalonePageFrame(props: StandalonePageFrameProps) {
             </p>
           </div>
           <div className="absolute inset-0 mix-blend-exclusion">
-            <CRTWarp
-              color="#3B82F6"
-              backgroundColor="#05010a"
-              speed={0.05}
-              curvature={0.23}
-              scanlineStrength={0.32}
-              scanlineFrequency={310}
-              waveAmplitude={0.3}
-              waveFrequency={2.5}
-              bloom={1.5}
-              bloomRadius={1}
-              noise={0.16}
-              vignette={0.76}
-              brightness={0.8}
-              pixelation={4}
-              rgbShift={0.015}
-              mouseReact
-              mouseStrength={0.53}
-              dpr={0.75}
-              fps={30}
-              paused={false}
-              className="absolute inset-0 h-full rounded-xl"
-            />
+            {CRTWarp && (
+              <CRTWarp
+                color="#3B82F6"
+                backgroundColor="#05010a"
+                speed={0.05}
+                curvature={0.23}
+                scanlineStrength={0.32}
+                scanlineFrequency={310}
+                waveAmplitude={0.3}
+                waveFrequency={2.5}
+                bloom={1.5}
+                bloomRadius={1}
+                noise={0.16}
+                vignette={0.76}
+                brightness={0.8}
+                pixelation={4}
+                rgbShift={0.015}
+                mouseReact
+                mouseStrength={0.53}
+                dpr={0.75}
+                fps={30}
+                paused={false}
+                className="absolute inset-0 h-full rounded-xl"
+              />
+            )}
           </div>
         </section>
 

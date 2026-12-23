@@ -1,6 +1,10 @@
 import { User, Cipher, Folder, Attachment, Device, Invite, AuditLog, Send, TrustedDeviceTokenSummary, RefreshTokenRecord, CustomEquivalentDomain, AccountPasskeyChallenge, AccountPasskeyChallengeScope, AccountPasskeyCredential, AuthRequestRecord } from '../types';
 import { LIMITS } from '../config/limits';
-import { ensurePushInstallationCredentials } from './push-relay';
+import {
+  ensurePushInstallationCredentials,
+  PUSH_INSTALLATION_ID_KEY,
+  PUSH_INSTALLATION_KEY_KEY,
+} from './push-relay';
 import { ensureStorageSchema } from './storage-schema';
 import {
   getConfigValue as getStoredConfigValue,
@@ -202,14 +206,39 @@ export class StorageService {
     return stmt.bind(...values.map(v => v === undefined ? null : v));
   }
 
-  private async hasRequiredSchemaTables(): Promise<boolean> {
+  private async getDatabaseInitializationState(): Promise<{
+    schemaVersion: string | null;
+    pushInstallationId: string | null;
+    pushInstallationKey: string | null;
+    requiredTableCount: number;
+  }> {
     const placeholders = REQUIRED_SCHEMA_TABLES.map(() => '?').join(', ');
-    const result = await this.db
-      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${placeholders})`)
-      .bind(...REQUIRED_SCHEMA_TABLES)
-      .all<{ name: string }>();
-    const found = new Set((result.results || []).map((row) => row.name));
-    return REQUIRED_SCHEMA_TABLES.every((table) => found.has(table));
+    const row = await this.db
+      .prepare(
+        `SELECT ` +
+        `(SELECT value FROM config WHERE key = ? LIMIT 1) AS schema_version, ` +
+        `(SELECT value FROM config WHERE key = ? LIMIT 1) AS push_installation_id, ` +
+        `(SELECT value FROM config WHERE key = ? LIMIT 1) AS push_installation_key, ` +
+        `(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (${placeholders})) AS required_table_count`
+      )
+      .bind(
+        STORAGE_SCHEMA_VERSION_KEY,
+        PUSH_INSTALLATION_ID_KEY,
+        PUSH_INSTALLATION_KEY_KEY,
+        ...REQUIRED_SCHEMA_TABLES
+      )
+      .first<{
+        schema_version: string | null;
+        push_installation_id: string | null;
+        push_installation_key: string | null;
+        required_table_count: number | null;
+      }>();
+    return {
+      schemaVersion: typeof row?.schema_version === 'string' ? row.schema_version : null,
+      pushInstallationId: typeof row?.push_installation_id === 'string' ? row.push_installation_id : null,
+      pushInstallationKey: typeof row?.push_installation_key === 'string' ? row.push_installation_key : null,
+      requiredTableCount: Number(row?.required_table_count || 0),
+    };
   }
 
   private sqlChunkSize(fixedBindCount: number, bindCountPerItem = 1): number {
@@ -253,21 +282,34 @@ export class StorageService {
   // --- Database initialization ---
   // Strategy:
   // - Run only once per isolate.
-  // - Execute idempotent schema SQL on first request in each isolate.
-  // - Keep statements idempotent so updates are safe.
+  // - Use a single read-only D1 query to check schema + push installation config.
+  // - Fall back to idempotent schema bootstrap only for a fresh/outdated database.
   async initializeDatabase(): Promise<void> {
     if (StorageService.schemaVerified) return;
 
-    await this.db.prepare('CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL)').run();
-    const schemaVersion = await getStoredConfigValue(this.db, STORAGE_SCHEMA_VERSION_KEY);
-    const schemaMissingRequiredTables = schemaVersion === STORAGE_SCHEMA_VERSION
-      ? !(await this.hasRequiredSchemaTables())
-      : true;
-    if (schemaVersion !== STORAGE_SCHEMA_VERSION || schemaMissingRequiredTables) {
+    let state: Awaited<ReturnType<StorageService['getDatabaseInitializationState']>> | null = null;
+    try {
+      state = await this.getDatabaseInitializationState();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/no such table/i.test(message)) throw error;
+    }
+
+    const schemaUpToDate =
+      state !== null &&
+      state.schemaVersion === STORAGE_SCHEMA_VERSION &&
+      state.requiredTableCount >= REQUIRED_SCHEMA_TABLES.length;
+    if (!schemaUpToDate) {
       await ensureStorageSchema(this.db);
       await saveConfigValue(this.db, STORAGE_SCHEMA_VERSION_KEY, STORAGE_SCHEMA_VERSION);
     }
-    await ensurePushInstallationCredentials(this.db);
+
+    const hasPushCredentials =
+      Boolean(String(state?.pushInstallationId || '').trim()) &&
+      Boolean(String(state?.pushInstallationKey || '').trim());
+    if (!hasPushCredentials) {
+      await ensurePushInstallationCredentials(this.db);
+    }
 
     StorageService.schemaVerified = true;
   }

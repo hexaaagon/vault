@@ -205,7 +205,6 @@ function pwaServiceWorkerPlugin(isDemo: boolean): Plugin {
       const urls = new Set<string>([
         '/',
         '/index.html',
-        '/vault',
         '/manifest.webmanifest',
         '/nodewarden-logo.svg',
         '/nodewarden-logo-bg.svg',
@@ -217,17 +216,36 @@ function pwaServiceWorkerPlugin(isDemo: boolean): Plugin {
         '/icon-512.png',
         '/logo-64.png',
       ]);
-      const buildUrls = new Set<string>(urls);
-
+      const criticalBundleFiles = new Set<string>();
+      const addChunkWithStaticImports = (fileName: string) => {
+        if (criticalBundleFiles.has(fileName)) return;
+        const output = bundle[fileName];
+        if (!output || output.type !== 'chunk') return;
+        criticalBundleFiles.add(fileName);
+        for (const imported of output.imports || []) {
+          addChunkWithStaticImports(imported);
+        }
+        const importedCss = (output as { viteMetadata?: { importedCss?: Iterable<string> } }).viteMetadata?.importedCss;
+        if (importedCss) {
+          for (const cssFile of importedCss) criticalBundleFiles.add(cssFile);
+        }
+      };
       for (const [fileName, output] of Object.entries(bundle)) {
-        if (output.type !== 'chunk' && output.type !== 'asset') continue;
-        if (fileName === 'sw.js' || fileName === 'robots.txt') continue;
-        if (fileName.endsWith('.map')) continue;
-        buildUrls.add(`/${fileName}`);
+        if (output.type === 'chunk' && output.isEntry) {
+          addChunkWithStaticImports(fileName);
+        }
+      }
+      for (const [fileName, output] of Object.entries(bundle)) {
+        if (output.type === 'asset' && fileName.endsWith('.css')) {
+          criticalBundleFiles.add(fileName);
+        }
+      }
+      for (const fileName of criticalBundleFiles) {
+        urls.add(`/${fileName}`);
       }
 
-      const sortedUrls = Array.from(buildUrls).sort();
-      const version = buildCacheVersion(isDemo, Array.from(buildUrls).sort());
+      const sortedUrls = Array.from(urls).sort();
+      const version = buildCacheVersion(isDemo, sortedUrls);
       this.emitFile({
         type: 'asset',
         fileName: 'sw.js',
