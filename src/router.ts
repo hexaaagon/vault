@@ -124,11 +124,12 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       );
     }
 
+    // Keep public rate limiting on the Cache API instead of D1. Per-colo
+    // windows are sufficient for anonymous endpoints and avoid serial D1
+    // round-trips on every prelogin/config request. Auth lockouts remain
+    // D1-backed in AuthService/RateLimitService login attempt tracking.
     const rateLimit = new RateLimitService(env.DB);
-    const shouldUseStrictBudget = category === 'public-sensitive' || category === 'register';
-    const check = shouldUseStrictBudget
-      ? await rateLimit.consumeStrictBudget(`${clientId}:${category}`, maxRequests)
-      : await rateLimit.consumeBudget(`${clientId}:${category}`, maxRequests);
+    const check = await rateLimit.consumeBudget(`${clientId}:${category}`, maxRequests);
     if (check.allowed) return null;
 
     return new Response(

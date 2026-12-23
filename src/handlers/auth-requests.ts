@@ -147,9 +147,9 @@ async function enforceAuthRequestCreateRateLimit(
   const encodedEmail = encodeURIComponent(email || 'missing');
   const encodedDevice = encodeURIComponent(deviceIdentifier || 'missing');
   const budgets = await Promise.all([
-    rateLimit.consumeStrictBudget(`auth-request:ip:${clientIdentifier}`, limit),
-    rateLimit.consumeStrictBudget(`auth-request:email:${encodedEmail}`, limit),
-    rateLimit.consumeStrictBudget(`auth-request:device:${encodedDevice}`, limit),
+    rateLimit.consumeBudget(`auth-request:ip:${clientIdentifier}`, limit),
+    rateLimit.consumeBudget(`auth-request:email:${encodedEmail}`, limit),
+    rateLimit.consumeBudget(`auth-request:device:${encodedDevice}`, limit),
   ]);
   const blocked = budgets.find((budget) => !budget.allowed);
   if (!blocked) return null;

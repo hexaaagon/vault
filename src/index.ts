@@ -70,6 +70,21 @@ function requestNeedsDatabase(request: Request): boolean {
   );
 }
 
+function getPublicEdgeCacheTtl(request: Request, pathname: string): number | null {
+  if (request.method !== 'GET') return null;
+  switch (pathname) {
+    case '/api/config':
+    case '/config':
+    case '/api/version':
+      return 300;
+    case '/api/web-bootstrap':
+    case '/web-bootstrap':
+      return 60;
+    default:
+      return null;
+  }
+}
+
 async function ensureDatabaseInitialized(env: Env): Promise<void> {
   if (dbInitialized) return;
 
@@ -94,7 +109,6 @@ async function ensureDatabaseInitialized(env: Env): Promise<void> {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    void ctx;
     const normalizedRequest = normalizeRequestUrl(request);
     const requestPath = new URL(normalizedRequest.url).pathname;
 
@@ -105,6 +119,15 @@ export default {
     const assetResponse = await maybeServeAsset(normalizedRequest, env);
     if (assetResponse) {
       return applyCors(normalizedRequest, assetResponse, env);
+    }
+
+    const edgeCacheTtl = getPublicEdgeCacheTtl(normalizedRequest, requestPath);
+    const cacheKey = edgeCacheTtl ? new Request(normalizedRequest.url, { method: 'GET' }) : null;
+    if (cacheKey) {
+      const cached = await caches.default.match(cacheKey);
+      if (cached) {
+        return applyCors(normalizedRequest, cached, env);
+      }
     }
 
     if (requestNeedsDatabase(normalizedRequest)) {
@@ -128,6 +151,17 @@ export default {
     }
 
     const resp = await handleRequest(normalizedRequest, env);
+    if (cacheKey && edgeCacheTtl && resp.status === 200) {
+      const headers = new Headers(resp.headers);
+      headers.set('Cache-Control', `public, max-age=${edgeCacheTtl}`);
+      const cacheableResponse = new Response(resp.body, {
+        status: resp.status,
+        statusText: resp.statusText,
+        headers,
+      });
+      ctx.waitUntil(caches.default.put(cacheKey, cacheableResponse.clone()));
+      return applyCors(normalizedRequest, cacheableResponse, env);
+    }
     return applyCors(normalizedRequest, resp, env);
   },
 
