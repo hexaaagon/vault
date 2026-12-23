@@ -502,6 +502,7 @@ export default function AuthViews(props: AuthViewsProps) {
               <button
                 type="button"
                 className="btn btn-secondary full"
+                aria-describedby="passkey-login-help"
                 onClick={props.onSubmitPasskey}
                 disabled={loginBusy || passkeyBusy}
               >
@@ -510,6 +511,9 @@ export default function AuthViews(props: AuthViewsProps) {
                   ? t("txt_logging_in")
                   : t("txt_login_with_passkey")}
               </button>
+              <p id="passkey-login-help" className="field-help">
+                {t("txt_two_step_passkeys_help")}
+              </p>
               <div className="or">{t("txt_or")}</div>
               <button
                 type="button"
